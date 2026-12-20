@@ -10,7 +10,8 @@ active goal, one embed of that goal sharpens a vague turn's cue.
 Precision rules:
 - confidence floor: candidates below the cosine threshold are dropped, an
   empty pack is a valid answer;
-- the CURRENT session's own memories are excluded;
+- the CURRENT session's own memories are excluded, and so are recent turns
+  of other sessions in other projects (recall_scope: parallel threads);
 - memories already served this session are not served again;
 - a contradicted memory never travels alone: its corrector replaces it, with
   the stale surface flagged;
@@ -30,7 +31,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Any
 
-from iai_mcp import rank_boost
+from iai_mcp import rank_boost, recall_scope
 
 logger = logging.getLogger(__name__)
 
@@ -703,7 +704,7 @@ def refresh_from_anchor(store: Any, embedder: Any) -> bool:
         return False
     store._foresight_anchor = None
     try:
-        _ts, text, session_id = anchor
+        _ts, text, session_id, *_rest = anchor
         from iai_mcp.embed import embed_query
 
         refresh_pack(
@@ -711,6 +712,7 @@ def refresh_from_anchor(store: Any, embedder: Any) -> bool:
             cue_text=text,
             cue_embedding=embed_query(embedder, text[:512]),
             session_id=session_id,
+            cwd=_rest[0] if _rest else "",
         )
         return True
     except Exception as exc:  # noqa: BLE001 -- anticipation is additive
@@ -729,6 +731,7 @@ def _pack_candidates(
     min_cos: float,
     blocked: "set[str]",
     seen_surfaces: "set[str]",
+    scope_cwd: str = "",
     lines: "list[str]",
     packed_ids: "list[str]",
     report: "dict[str, Any]",
@@ -789,6 +792,12 @@ def _pack_candidates(
         if _record_session(rec) == session_id:
             report["skipped_same_session"] += 1
             _trace_note(rid, cos, "skipped_same_session")
+            continue
+        if scope_cwd and recall_scope.is_parallel_project_record(
+            rec, session_id=session_id, cwd=scope_cwd, now=now_dt,
+        ):
+            report["skipped_other_project"] += 1
+            _trace_note(rid, cos, "skipped_other_project")
             continue
         if rid in blocked:
             report["skipped_already_injected"] += 1
@@ -868,6 +877,7 @@ def refresh_pack(
     cue_text: str,
     cue_embedding: "list[float]",
     session_id: str,
+    cwd: str = "",
 ) -> dict:
     """Select, render and atomically publish the next-turn pack.
 
@@ -879,7 +889,8 @@ def refresh_pack(
     report: dict[str, Any] = {
         "packed": 0, "skipped_same_session": 0, "skipped_low_cos": 0,
         "skipped_already_injected": 0, "skipped_unconfirmed": 0,
-        "skipped_duplicate_content": 0, "grey_candidates": 0,
+        "skipped_duplicate_content": 0, "skipped_other_project": 0,
+        "grey_candidates": 0,
         "superseded": 0, "exact_authority": False, "written": False,
         "packed_ids": [], "admission_trace": None,
     }
@@ -955,6 +966,11 @@ def refresh_pack(
             rid for rid, ts in served.items()
             if (now_ts - float(ts)) < repeat_after
         }
+
+        scope_cwd = recall_scope.normalize_cwd(cwd)
+
+        def _pack(*args: Any, **kwargs: Any) -> "tuple[int, int]":
+            return _pack_candidates(*args, scope_cwd=scope_cwd, **kwargs)
 
         cue_vec = _blended_cue(store, cue_embedding, session_id)
         window = effective_max_items * _CANDIDATE_OVERFETCH
@@ -1036,7 +1052,7 @@ def refresh_pack(
                         tier_boost=tier_boost, salience_step=salience_step,
                         semantic_lift=semantic_lift, literal_preservation_strong=lp_strong,
                     )
-                    _, used_chars = _pack_candidates(
+                    _, used_chars = _pack(
                         store, ranked_discovered, {}, start=0,
                         slot_limit=reserve_lane_reserve,
                         session_id=session_id, min_cos=0.0, blocked=blocked,
@@ -1062,7 +1078,7 @@ def refresh_pack(
         # Primary cue's candidates iterate first, in order, up to
         # max_items - reserve; the unconsumed tail is retained for the
         # reserve fallback below.
-        primary_idx, used_chars = _pack_candidates(
+        primary_idx, used_chars = _pack(
             store, candidates, exact, start=0, slot_limit=primary_slot_cap,
             session_id=session_id, min_cos=min_cos, blocked=blocked,
             seen_surfaces=seen_surfaces, lines=lines, packed_ids=packed_ids,
@@ -1165,7 +1181,7 @@ def refresh_pack(
                             tier_boost=tier_boost, salience_step=salience_step,
                             semantic_lift=semantic_lift, literal_preservation_strong=lp_strong,
                         )
-                        _, used_chars = _pack_candidates(
+                        _, used_chars = _pack(
                             store, ranked_merged, {}, start=0,
                             slot_limit=max_items - report["packed"],
                             session_id=session_id, min_cos=0.0, blocked=blocked,
@@ -1184,7 +1200,7 @@ def refresh_pack(
             # never discard them by escaping to the outer handler.
             if report["packed"] < max_items:
                 try:
-                    primary_idx, used_chars = _pack_candidates(
+                    primary_idx, used_chars = _pack(
                         store, candidates, exact, start=primary_idx,
                         slot_limit=max_items - report["packed"],
                         session_id=session_id, min_cos=min_cos, blocked=blocked,
@@ -1274,7 +1290,7 @@ def refresh_pack(
                             FORESIGHT_ASSISTANT_TAIL_MIN_COS_ENV,
                             FORESIGHT_ASSISTANT_TAIL_MIN_COS_DEFAULT,
                         )
-                        _, used_chars = _pack_candidates(
+                        _, used_chars = _pack(
                             store, a_candidates, a_exact, start=0,
                             slot_limit=assistant_tail_reserve,
                             session_id=session_id, min_cos=tail_min_cos,

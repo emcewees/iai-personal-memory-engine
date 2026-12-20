@@ -512,11 +512,16 @@ def _safe_socket_path(path):
     )
 
 
-def _recall_once(sock_path, cue, deadline):
+def _recall_once(sock_path, cue, deadline, scope):
     if not _safe_socket_path(sock_path):
         return None
+    params = {"cue": cue, "limit": 3}
+    # Session + project scope: lets the daemon withhold recent turns of
+    # parallel sessions in other projects (recall_scope). Absent -> unscoped.
+    # Deliberately NOT session_id: that key steers the recall pipeline itself.
+    params.update(scope)
     req = {"jsonrpc": "2.0", "id": 1, "method": "memory_recall",
-           "params": {"cue": cue, "limit": 3}}
+           "params": params}
     payload = (json.dumps(req) + "\n").encode()
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
@@ -563,10 +568,16 @@ def _render_bounded(result, hook_dir):
 sock_path = os.environ["SOCK"]
 try:
     raw = os.environ.get("HOOK_STDIN", "")[:65536]
+    scope = {}
     try:
         payload = json.loads(raw)
         prompt = payload.get("prompt") if isinstance(payload, dict) else None
         cue = prompt[:512] if isinstance(prompt, str) else ""
+        if isinstance(payload, dict):
+            for key in ("session_id", "cwd"):
+                value = payload.get(key)
+                if isinstance(value, str) and value and len(value) <= 1024:
+                    scope["scope_" + key] = value
     except ValueError:
         cue = raw[:512].strip()
     if not cue:
@@ -576,7 +587,7 @@ try:
     except (TypeError, ValueError):
         sock_timeout = 0.8
     deadline = time.monotonic() + sock_timeout
-    result = _recall_once(sock_path, cue, deadline)
+    result = _recall_once(sock_path, cue, deadline, scope)
     block = _render_bounded(result, os.environ.get("HOOK_DIR", ""))
     if block:
         print(block)

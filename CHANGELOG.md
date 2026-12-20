@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- OpenCode host: `iai-mcp capture-hooks install|uninstall|status --target
+  opencode` places an ambient plugin in `<config>/opencode/plugins/` and the
+  unchanged session-recall and per-turn-recall scripts in
+  `<config>/opencode/iai-hooks/`. The plugin injects recall into the system
+  prompt and stages each user and assistant turn for the daemon's deferred
+  drain. A plugin file the installer did not write is never overwritten or
+  removed. `IAI_MCP_OPENCODE_HOME` overrides the config dir.
+- Project-scoped recall: a live session no longer receives a recent turn of a
+  parallel session from another project, from either the next-turn pack or
+  the per-turn `memory_recall`. Records older than
+  `IAI_MCP_RECALL_SCOPE_WINDOW_SEC` (default 6 h, `0` disables) and records or
+  callers with no known `cwd` are served as before.
+
+### Fixed
+- The session-continuity sidecar named the session that triggered a write, not
+  the session whose goal the shared file held, and was not restamped when a
+  task switch left the text unchanged. The per-turn hook's session guard then
+  served one session's goal to another.
+- The SessionStart hook served the daemon-global payload, including its
+  goal/focus/next-action lines, to every session. It now drops those lines when
+  the sidecar proves they belong to a different session.
+
 ## [3.3.0] - 2026-10-21
 
 ### Added

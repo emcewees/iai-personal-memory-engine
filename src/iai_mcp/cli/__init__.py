@@ -736,19 +736,20 @@ def _build_parser() -> argparse.ArgumentParser:
         "capture-hooks",
         help=(
             "install/uninstall/status the ambient-capture hooks "
-            "(Claude Code, Codex, Cursor, Antigravity, Hermes, OpenClaw)"
+            "(Claude Code, Codex, Cursor, Antigravity, Hermes, OpenCode, OpenClaw)"
         ),
     )
     ch_sub = ch.add_subparsers(dest="capture_hooks_cmd", required=True)
     _target_kwargs = {
         "choices": (
             "claude", "codex", "cursor", "antigravity", "hermes",
-            "openclaw", "all",
+            "opencode", "openclaw", "all",
         ),
         "default": "claude",
         "help": (
             "host to wire: claude (default), codex, cursor, antigravity "
-            "(CLI), hermes (>= 0.5.0), openclaw (MCP tools only), or all"
+            "(CLI), hermes (>= 0.5.0), opencode (plugin), openclaw "
+            "(MCP tools only), or all"
         ),
     }
     ch_install = ch_sub.add_parser(

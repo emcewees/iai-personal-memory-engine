@@ -115,7 +115,7 @@ iai-mcp daemon install
 iai-mcp capture-hooks install --target codex
 ```
 
-Replace `codex` with `cursor`, `antigravity`, `hermes`, `openclaw`, or `all`.
+Replace `codex` with `cursor`, `antigravity`, `hermes`, `opencode`, `openclaw`, or `all`.
 MCP tools work with any MCP-over-stdio client; automatic capture and context
 injection depend on the hooks exposed by the host. See the
 [technical reference](docs/REFERENCE.md).
@@ -251,6 +251,7 @@ behavioural-profile control; and store introspection.
 | **Cursor** | Session-start recall and capture; no per-turn text injection |
 | **Antigravity** | Recall per invocation and lossless transcript capture |
 | **Hermes 0.5.0+** | Recall before model calls and capture from its message store |
+| **OpenCode 2** | Session-start and per-turn recall and turn capture, through a plugin |
 | **OpenClaw** | MCP tools on request; no ambient shell hooks |
 | **Gemini CLI and other MCP hosts** | MCP tools; no bundled host-specific hooks unless listed above |
 | **Claude Desktop** | MCP tools; plain Chat does not expose Claude Code-style ambient hooks |

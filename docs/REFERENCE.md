@@ -264,6 +264,7 @@ The tools work with any client that supports MCP-over-stdio. Ambient capture dep
 | **Cursor** | Yes | Session-start recall and ambient capture; no per-turn injection because the host event cannot inject text |
 | **Antigravity** | Yes | Recall per invocation and capture from the lossless transcript |
 | **Hermes 0.5.0+** | Yes | Recall before model calls and capture from Hermes's message store |
+| **OpenCode 2** | Yes | Session-start and per-turn recall and turn capture through a plugin (`capture-hooks install --target opencode`) |
 | **OpenClaw** | Yes | Tools on request; no ambient capture because it exposes no shell hooks |
 | **Gemini CLI and other MCP clients** | Yes | Host-specific hooks are not bundled unless listed above |
 | **Claude Desktop** | Yes | MCP tools; plain Chat does not expose Claude Code-style ambient hooks |

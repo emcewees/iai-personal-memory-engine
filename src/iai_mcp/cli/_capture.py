@@ -1355,7 +1355,8 @@ def cmd_capture_hooks_install(args: argparse.Namespace) -> int:
                   file=_cli.sys.stderr)
             return 1
     # Under "all", a host whose config dir is absent is skipped — installing
-    # would fabricate ~/.cursor / ~/.gemini/config / ~/.hermes / ~/.openclaw
+    # would fabricate ~/.cursor / ~/.gemini/config / ~/.hermes / ~/.openclaw /
+    # ~/.config/opencode
     # on machines that never had the host. Explicit targets install anyway.
     host_rcs: list[int] = []
     if target in ("codex", "all"):
@@ -1406,6 +1407,14 @@ def cmd_capture_hooks_install(args: argparse.Namespace) -> int:
             host_rcs.append(install_hermes_hooks())
         else:
             print(f"hermes: {_hermes_home()} absent — skipped")
+    if target in ("opencode", "all"):
+        from iai_mcp.cli._opencode_hooks import _opencode_home, install_opencode_hooks
+        if target == "opencode":
+            return install_opencode_hooks()
+        if _opencode_home().exists():
+            host_rcs.append(install_opencode_hooks())
+        else:
+            print(f"opencode: {_opencode_home()} absent — skipped")
     if target in ("openclaw", "all"):
         from iai_mcp.cli._openclaw_mcp import _openclaw_home, install_openclaw_mcp
         if target == "openclaw":
@@ -1570,6 +1579,12 @@ def cmd_capture_hooks_uninstall(args: argparse.Namespace) -> int:
         from iai_mcp.cli._hermes_hooks import uninstall_hermes_hooks
         rc = uninstall_hermes_hooks()
         if target == "hermes":
+            return rc
+        host_rcs.append(rc)
+    if target in ("opencode", "all"):
+        from iai_mcp.cli._opencode_hooks import uninstall_opencode_hooks
+        rc = uninstall_opencode_hooks()
+        if target == "opencode":
             return rc
         host_rcs.append(rc)
     if target in ("openclaw", "all"):
@@ -1839,6 +1854,15 @@ def cmd_capture_hooks_status(args: argparse.Namespace) -> int:
             status_hermes_hooks()
         else:
             print(f"hermes: {_hermes_home()} absent — skipped")
+        print()
+    if target in ("opencode", "all"):
+        from iai_mcp.cli._opencode_hooks import _opencode_home, status_opencode_hooks
+        if target == "opencode":
+            return status_opencode_hooks()
+        if _opencode_home().exists():
+            status_opencode_hooks()
+        else:
+            print(f"opencode: {_opencode_home()} absent — skipped")
         print()
     if target in ("openclaw", "all"):
         from iai_mcp.cli._openclaw_mcp import _openclaw_home, status_openclaw_mcp

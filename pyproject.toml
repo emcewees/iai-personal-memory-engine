@@ -87,6 +87,7 @@ iai_mcp = [
     "_deploy/hooks/*.sh",
     "_deploy/hooks/*.ps1",
     "_deploy/hooks/*.py",
+    "_deploy/hooks/*.js",
     "_deploy/brainview/*.html",
     "_wrapper/*.js",
 ]

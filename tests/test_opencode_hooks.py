@@ -5,6 +5,8 @@ patch; a plugin file we did not write is never touched.
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import shutil
 import subprocess
 from importlib import resources as _res
@@ -129,6 +131,69 @@ class TestPlugin:
             "the per-turn hook scopes recall by the cwd the plugin forwards"
         )
         assert "cwd: cwd || \"\"" in text, "spool header must carry the cwd"
+
+
+_FAKE_CTX = r"""
+import plugin from "./plugin.mjs";
+const calls = [];
+const hooks = {};
+const ctx = {
+  location: { directory: process.cwd() },
+  session: {
+    get: async () => ({}),
+    hook: async (name, fn) => { hooks[name] = fn; },
+    instructions: { entry: {
+      put: async (i) => calls.push(["put", i.key, i.value]),
+      remove: async (i) => calls.push(["remove", i.key]),
+    } },
+  },
+  event: { subscribe: async function* () {} },
+};
+await plugin.setup(ctx);
+const out = [];
+for (const prompt of ["first question here", "second question here"]) {
+  await hooks.prompt({ sessionID: "ses_t", messageID: "m", prompt: { text: prompt } });
+  const ev = { sessionID: "ses_t", kind: "agent", system: [] };
+  await hooks.context(ev);
+  await hooks.context({ sessionID: "ses_t", kind: "agent", system: [] });
+  out.push(ev.system.map((b) => b.text));
+}
+console.log(JSON.stringify({ calls, out }));
+"""
+
+
+class TestPluginCacheStability:
+    @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+    def test_per_turn_pack_stays_out_of_the_system_prompt(self, oc_home, tmp_path):
+        hooks = tmp_path / "hooks"
+        hooks.mkdir()
+        (hooks / "iai-mcp-session-recall.sh").write_text("#!/bin/sh\necho STABLE\n")
+        (hooks / "iai-mcp-per-turn-recall.sh").write_text(
+            "#!/bin/sh\necho TURN-$(python3 -c 'import sys,json;print(json.load(sys.stdin)[\"prompt\"][:5])')\n"
+        )
+        work = tmp_path / "work"
+        work.mkdir()
+        (work / "plugin.mjs").write_text(
+            (_res.files("iai_mcp") / "_deploy" / "hooks" / _PLUGIN_TEMPLATE).read_text(encoding="utf-8")
+        )
+        (work / "run.mjs").write_text(_FAKE_CTX)
+        env = {
+            **os.environ,
+            "IAI_MCP_OPENCODE_HOOKS_DIR": str(hooks),
+            "IAI_MCP_OPENCODE_SPOOL_DIR": str(tmp_path / "spool"),
+            "IAI_MCP_STORE": str(tmp_path / "store"),
+        }
+        proc = subprocess.run(
+            ["node", "run.mjs"], cwd=work, env=env, capture_output=True, text=True, timeout=60,
+        )
+        assert proc.returncode == 0, proc.stderr
+        got = json.loads(proc.stdout.strip().splitlines()[-1])
+        # The system prompt is identical on every call: only the stable session pack.
+        assert got["out"] == [["STABLE"], ["STABLE"]]
+        # The changing pack goes to the keyed entry, once per distinct text.
+        puts = [c for c in got["calls"] if c[0] == "put"]
+        assert [c[1] for c in puts] == ["iai-turn-recall", "iai-turn-recall"]
+        assert "TURN-first" in puts[0][2] and "TURN-secon" in puts[1][2]
 
 
 class TestCli:

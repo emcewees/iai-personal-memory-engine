@@ -6,8 +6,9 @@
 //   SessionStart      -> iai-mcp-session-recall.sh, run unchanged: source "startup" on the first prompt,
 //                        "compact" after session.compaction.ended. Its output is the stable system block.
 //   UserPromptSubmit  -> iai-mcp-per-turn-recall.sh, run unchanged with { session_id, prompt, cwd } (cwd scopes
-//                        recall to this project). Its output
-//                        is a second system block, kept for every model call of that turn.
+//                        recall to this project). Its output goes into the session instruction entry
+//                        "iai-turn-recall", not into the system prompt: it changes every turn, and anything
+//                        before the history rewrites the prompt cache on every turn.
 //   capture           -> turn-capture.sh needs a transcript file, which OpenCode does not have. So, like the
 //                        Hermes adapter (iai-mcp-hermes-capture.sh), each user prompt and assistant text is
 //                        staged as a complete <sid>.live-<ms>-<pid>.jsonl file (tmp + fsync + rename). The
@@ -37,6 +38,7 @@ const MIN_LEN = 12;
 // session-recall.sh waits up to IAI_MCP_RECALL_HOOK_TIMEOUT (10 s) itself; give it headroom.
 const SESSION_RECALL_TIMEOUT_MS = 15000;
 const TURN_RECALL_TIMEOUT_MS = 5000;
+const TURN_ENTRY = "iai-turn-recall";
 
 const ENABLED = process.env.IAI_MCP_OPENCODE_AMBIENT !== "0";
 const RECALL = ENABLED && process.env.IAI_MCP_OPENCODE_RECALL !== "0";
@@ -113,6 +115,7 @@ export default {
     const sessions = new Map(); // sid -> { primary, directory }
     const sessionPacks = new Map(); // sid -> Promise<string>, SessionStart output (stable per session)
     const turnPacks = new Map(); // sid -> Promise<string>, per-turn recall output (stable per turn)
+    const turnEntries = new Map(); // sid -> text last published as the session instruction entry
 
     async function sessionInfo(sid) {
       if (sessions.has(sid)) return sessions.get(sid);
@@ -144,6 +147,23 @@ export default {
       sessions.delete(sid);
       sessionPacks.delete(sid);
       turnPacks.delete(sid);
+      turnEntries.delete(sid);
+    }
+
+    // The per-turn pack changes with every prompt. In event.system it would sit before the whole history and
+    // rewrite the prompt cache on every turn. As a keyed instruction entry, OpenCode appends a change notice
+    // after the history instead, so the cached prefix stays byte-identical. A failed write (for example a
+    // session the server does not know yet) is retried on the next model call.
+    async function publishTurn(sid) {
+      try {
+        const text = (await (turnPacks.get(sid) ?? "")) || "";
+        if (text === (turnEntries.get(sid) ?? "")) return;
+        if (text) await ctx.session.instructions.entry.put({ sessionID: sid, key: TURN_ENTRY, value: text });
+        else await ctx.session.instructions.entry.remove({ sessionID: sid, key: TURN_ENTRY });
+        turnEntries.set(sid, text);
+      } catch (e) {
+        log(`turn-entry-failed session=${sid} ${errText(e)}`);
+      }
     }
 
     function sameLocation(event) {
@@ -194,6 +214,7 @@ export default {
           turnPacks.set(sid, typeof text === "string" && text.trim()
             ? runHook(TURN_RECALL, { session_id: sid, prompt: text }, info.directory, TURN_RECALL_TIMEOUT_MS)
             : Promise.resolve(""));
+          await publishTurn(sid);
         }
       } catch (e) {
         log(`prompt-error ${errText(e)}`);
@@ -206,12 +227,9 @@ export default {
         const sid = event.sessionID;
         const info = await sessionInfo(sid);
         if (!info.primary) return;
-        const [stable, turn] = await Promise.all([
-          sessionPack(sid, info.directory, "startup"),
-          turnPacks.get(sid) ?? "",
-        ]);
+        const stable = await sessionPack(sid, info.directory, "startup");
         if (stable) event.system.push({ type: "text", text: stable });
-        if (turn) event.system.push({ type: "text", text: turn });
+        void publishTurn(sid);
       } catch (e) {
         log(`context-error ${errText(e)}`);
       }
@@ -222,6 +240,7 @@ export default {
       sessions.clear();
       sessionPacks.clear();
       turnPacks.clear();
+      turnEntries.clear();
     };
   },
 };

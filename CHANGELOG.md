@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OpenCode host: `iai-mcp capture-hooks install|uninstall|status --target
   opencode` places an ambient plugin in `<config>/opencode/plugins/` and the
   unchanged session-recall and per-turn-recall scripts in
-  `<config>/opencode/iai-hooks/`. The plugin injects recall into the system
-  prompt and stages each user and assistant turn for the daemon's deferred
+  `<config>/opencode/iai-hooks/`. The plugin injects recall into the session
+  and stages each user and assistant turn for the daemon's deferred
   drain. A plugin file the installer did not write is never overwritten or
   removed. `IAI_MCP_OPENCODE_HOME` overrides the config dir.
 - Project-scoped recall: a live session no longer receives a recent turn of a
@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   callers with no known `cwd` are served as before.
 
 ### Fixed
+- OpenCode plugin: the per-turn recall pack was pushed into the system prompt
+  on every model call. It changes with each prompt and sits before the whole
+  history, so every new turn rewrote the provider prompt cache (first-call hit
+  rate about 0.2). It now goes into the session instruction entry
+  `iai-turn-recall`, which OpenCode appends after the history as a change
+  notice, and the cached prefix stays byte-identical. On the first call of a
+  brand-new session the entry cannot be written yet, so that call misses the
+  per-turn recall.
 - The session-continuity sidecar named the session that triggered a write, not
   the session whose goal the shared file held, and was not restamped when a
   task switch left the text unchanged. The per-turn hook's session guard then

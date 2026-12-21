@@ -1519,6 +1519,23 @@ def dispatch(store: MemoryStore, method: str, params: dict) -> dict:
             # break recall; degrade to unfiltered hits.
             logger.debug("serving_noise_filter_failed: %s", exc)
 
+        # Project scope: a per-turn caller that names its cwd never receives a
+        # recent turn from another session in another project (see
+        # recall_scope). Callers that send no scope_cwd are served as before.
+        if params.get("scope_cwd"):
+            try:
+                from iai_mcp.recall_scope import exclude_parallel_project_hits
+                _scope_sid = params.get("scope_session_id")
+                _scope_cwd = params.get("scope_cwd")
+                resp.hits = exclude_parallel_project_hits(
+                    store, resp.hits, session_id=_scope_sid, cwd=_scope_cwd,
+                )
+                resp.anti_hits = exclude_parallel_project_hits(
+                    store, resp.anti_hits, session_id=_scope_sid, cwd=_scope_cwd,
+                )
+            except Exception as exc:  # noqa: BLE001 -- scoping must never break recall
+                logger.debug("recall_scope_filter_failed: %s", exc)
+
         try:
             if not _claim_check_active.get():
                 # Must read resp.hits AFTER the noise filter above -- an

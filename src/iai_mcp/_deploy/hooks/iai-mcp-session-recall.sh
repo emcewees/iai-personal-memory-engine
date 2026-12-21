@@ -71,6 +71,30 @@ emit_continuity_agent_block() {
   printf '\n<iai-mcp-agent-registry>\n%s\n</iai-mcp-agent-registry>\n' "$cont_block"
 }
 
+# Session scope for the live-state lines of the "## Session continuity"
+# section. The payload cache is daemon-global: its goal/focus/next-action come
+# from whichever session was focal when it was built. Drop those lines when
+# the continuity sidecar proves they belong to a DIFFERENT session. Unknown on
+# either side (no incoming id, no sidecar, recorded "-") fails open, and a
+# /clear keeps them: its purpose is to carry the goal into the new session id.
+scope_live_state() {
+  [ -n "$session_id" ] && [ "$source_evt" != "clear" ] || { printf '%s' "$1"; return 0; }
+  state_file="${IAI_MCP_STORE:-${IAI_MCP_ROOT:-$HOME/.iai-mcp}}/.session-continuity.state.json"
+  recorded_sid=""
+  [ -f "$state_file" ] && recorded_sid=$(head -c 4096 "$state_file" 2>/dev/null | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+  if [ -z "$recorded_sid" ] || [ "$recorded_sid" = "-" ] || [ "$recorded_sid" = "$session_id" ]; then
+    printf '%s' "$1"
+    return 0
+  fi
+  printf '%s\n' "$1" | awk '
+    /^## Session continuity/ { in_sec = 1; print; next }
+    /^## / { in_sec = 0 }
+    in_sec && /^$/ { in_sec = 0 }
+    in_sec && /^(goal|focus|next action): / { next }
+    { print }
+  '
+}
+
 mkdir -p "$HOME/.iai-mcp/logs" 2>/dev/null || true
 log="$HOME/.iai-mcp/logs/recall-$(date -u +%Y-%m-%d).log"
 ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -117,6 +141,7 @@ if [ -s "$cache_path" ]; then
     now_epoch=$(date +%s)
     age=$(( now_epoch - cache_mtime ))
     cache_out=$(head -c "$cache_head_cap" "$cache_path" 2>/dev/null || true)
+    cache_out=$(scope_live_state "$cache_out")
     if [ -n "$cache_out" ]; then
       # Anchored to line 1 ONLY: a crafted cache cannot inject a fake
       # sentinel anywhere but the leading line to spoof staleness.
@@ -269,6 +294,8 @@ else
   fi
   rm -f "$tmp_out" 2>/dev/null || true
 fi
+
+[ "$rc" -eq 0 ] && [ -n "$out" ] && out=$(scope_live_state "$out")
 
 if [ -n "$stale_cache_fallback" ] && { [ "$rc" -ne 0 ] || [ -z "$out" ] || [ "$out" = "$unavailable_marker" ]; }; then
   # Guarded fall-through: the wake_depth mismatch demanded a live compose,

@@ -462,6 +462,41 @@ def _resanitize_preserved_live_state(block: str) -> str:
     return "\n".join(lines)
 
 
+def _focal_session_id() -> str | None:
+    """Session that owns the process-global focal task rendered into the
+    live-state block, or None when there is no focal task."""
+    from iai_mcp import working_tier
+
+    entry = working_tier.read_task(fold_sensory=False)
+    if entry is None:
+        return None
+    return entry.session_id
+
+
+def _stamp_continuity_sidecar(state_path: Path, owner: str | None) -> bool:
+    """Record which session's content the shared continuity file holds.
+    owner None leaves any existing attribution untouched; "-" (no known
+    session) unlinks it; a real id is written atomically. Returns True when
+    the sidecar changed."""
+    if owner is None:
+        return False
+    if owner == "-":
+        existed = state_path.exists()
+        state_path.unlink(missing_ok=True)
+        return existed
+    payload = json.dumps({"session_id": owner})
+    try:
+        if state_path.read_text(encoding="utf-8") == payload:
+            return False
+    except OSError:
+        pass
+    state_tmp = state_path.with_name(state_path.name + ".tmp")
+    state_tmp.write_text(payload, encoding="utf-8")
+    os.chmod(state_tmp, 0o600)
+    os.replace(state_tmp, state_path)
+    return True
+
+
 def write_continuity_cache(
     store: Any, *, allow_downgrade: bool = False, session_id: str | None = None,
 ) -> None:
@@ -496,6 +531,10 @@ def write_continuity_cache(
     path = _continuity_cache_path(store)
     live_state = render_live_state_segment(fold_sensory=False)
     agent_registry = render_agent_registry_segment()
+    # The body's live-state block is rendered from the global focal task, so
+    # the owner is the focal task's session, not whichever session triggered
+    # this write (a park persists the PARKED entry after the focal switched).
+    owner = (_focal_session_id() or session_id) if session_id else None
 
     existing_text = ""
     if path.exists():
@@ -514,6 +553,7 @@ def write_continuity_cache(
         )
         if _live_state_block_is_substantive(preserved):
             live_state = preserved
+            owner = None
 
     lines = ["<iai-mcp-live-state>"]
     if live_state:
@@ -525,6 +565,8 @@ def write_continuity_cache(
     lines.append("</iai-mcp-agent-registry>")
     text = "\n".join(lines) + "\n"
 
+    state_path = path.with_name(path.name.replace(".cached.md", ".state.json"))
+
     if existing_text == text and path.exists():
         # mtime means "last confirmed current," not "last content change" --
         # a stable, unchanging monotropic session must not read as stale
@@ -533,6 +575,10 @@ def write_continuity_cache(
             os.utime(path, None)
         except OSError:
             pass
+        # Unchanged body, but ownership may have moved (a task switch that
+        # leaves identical text): restamp real owners only; never unlink here.
+        if owner and owner != "-":
+            _stamp_continuity_sidecar(state_path, owner)
         return
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -541,16 +587,9 @@ def write_continuity_cache(
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
-    state_path = path.with_name(path.name.replace(".cached.md", ".state.json"))
-    if session_id and session_id != "-":
-        state_tmp = state_path.with_name(state_path.name + ".tmp")
-        state_tmp.write_text(json.dumps({"session_id": session_id}), encoding="utf-8")
-        os.chmod(state_tmp, 0o600)
-        os.replace(state_tmp, state_path)
-    elif session_id == "-":
-        state_path.unlink(missing_ok=True)
-    # session_id is None: caller has no session context to assert -- leave
-    # any existing sidecar attribution untouched.
+    # owner None: caller has no session context to assert (or the block was
+    # preserved from disk) -- leave any existing sidecar attribution untouched.
+    _stamp_continuity_sidecar(state_path, owner)
 
 
 def _l2_segments(

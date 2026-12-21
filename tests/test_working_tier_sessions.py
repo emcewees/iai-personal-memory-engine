@@ -482,3 +482,99 @@ def test_concurrent_sessions_drift_reanchors_only_the_drifting_session(
         )
     finally:
         store.close()
+
+
+def test_task_switch_stamps_sidecar_with_new_focal_session(tmp_path):
+    # A turn from session B parks A. The parked entry is persisted first, but
+    # the shared continuity body is rendered from the NEW focal task (B), so
+    # the sidecar must name B -- not the parked A.
+    store = _FakeStoreRoot(tmp_path)
+    state_path = tmp_path / ".session-continuity.state.json"
+
+    wt.update_from_record(_make("session A opening goal", "sess-a"), store=store)
+    wt.update_task(next_action="A next", session_id="sess-a", store=store)
+    assert "sess-a" in state_path.read_text(encoding="utf-8")
+
+    wt.update_from_record(_make("session B opening goal", "sess-b"), store=store)
+    wt.update_task(next_action="B next", session_id="sess-b", store=store)
+    wt.update_from_record(_make("session A again", "sess-a"), store=store)
+    wt.update_from_record(_make("session B again", "sess-b"), store=store)
+
+    body = (tmp_path / ".session-continuity.cached.md").read_text(encoding="utf-8")
+    assert "B next" in body
+    assert "sess-b" in state_path.read_text(encoding="utf-8"), (
+        "sidecar must attribute the body to the focal session whose goal it holds"
+    )
+
+
+def test_thin_task_switch_keeps_sidecar_on_preserved_block_owner(tmp_path):
+    # B opens thin (no next_action), so the eager file keeps A's substantive
+    # block. The sidecar must keep naming A: stamping B would let the hook
+    # serve A's goal to B.
+    store = _FakeStoreRoot(tmp_path)
+    state_path = tmp_path / ".session-continuity.state.json"
+
+    wt.update_from_record(_make("session A opening goal", "sess-a"), store=store)
+    wt.update_task(next_action="A next", session_id="sess-a", store=store)
+    wt.update_from_record(_make("session B opening goal", "sess-b"), store=store)
+
+    body = (tmp_path / ".session-continuity.cached.md").read_text(encoding="utf-8")
+    assert "A next" in body
+    assert "sess-a" in state_path.read_text(encoding="utf-8")
+
+
+_SESSION_HOOK = (
+    Path(__file__).resolve().parents[1]
+    / "src/iai_mcp/_deploy/hooks/iai-mcp-session-recall.sh"
+)
+
+
+def _run_session_hook(home: Path, sid: str, source: str = "startup") -> str:
+    env = {**os.environ, "HOME": str(home)}
+    env.pop("IAI_MCP_STORE", None)
+    env.pop("IAI_MCP_ROOT", None)
+    proc = subprocess.run(
+        ["sh", str(_SESSION_HOOK)],
+        input=f'{{"session_id": "{sid}", "source": "{source}"}}',
+        capture_output=True, text=True, env=env, timeout=30,
+    )
+    return proc.stdout
+
+
+def _seed_session_payload(home: Path, owner: str | None) -> None:
+    store = home / ".iai-mcp"
+    (store / "logs").mkdir(parents=True)
+    (store / ".session-start-payload.cached.md").write_text(
+        "<!-- iai-mcp:source_watermark=x -->\n<!-- iai-mcp:wake_depth=minimal -->\n\n"
+        "## Session continuity (always active)\ngoal: other session goal\n\n"
+        "_ages like (3d)_\n",
+        encoding="utf-8",
+    )
+    (store / ".session-wake-depth").write_text("minimal", encoding="utf-8")
+    if owner is not None:
+        (store / ".session-continuity.state.json").write_text(
+            f'{{"session_id": "{owner}"}}', encoding="utf-8",
+        )
+
+
+def test_session_start_hook_strips_other_sessions_goal(tmp_path):
+    _seed_session_payload(tmp_path, owner="sess-b")
+    out = _run_session_hook(tmp_path, "sess-a")
+    assert "other session goal" not in out
+    assert "## Session continuity (always active)" in out
+    assert "_ages like (3d)_" in out
+
+
+def test_session_start_hook_keeps_own_goal_and_fails_open(tmp_path):
+    _seed_session_payload(tmp_path, owner="sess-a")
+    assert "other session goal" in _run_session_hook(tmp_path, "sess-a")
+
+
+def test_session_start_hook_fails_open_without_sidecar(tmp_path):
+    _seed_session_payload(tmp_path, owner=None)
+    assert "other session goal" in _run_session_hook(tmp_path, "sess-a")
+
+
+def test_session_start_hook_keeps_goal_on_clear(tmp_path):
+    _seed_session_payload(tmp_path, owner="sess-b")
+    assert "other session goal" in _run_session_hook(tmp_path, "sess-new", "clear")

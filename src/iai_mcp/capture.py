@@ -1021,6 +1021,7 @@ def capture_turn(
                 cue_text=text,
                 cue_embedding=embedding,
                 session_id=session_id,
+                cwd=str((provenance_extra or {}).get("cwd") or ""),
             )
         except Exception as exc:  # noqa: BLE001 -- anticipation is additive
             log.debug("foresight refresh skipped: %s", exc)
@@ -2283,7 +2284,7 @@ def _drain_deferred_captures_locked(
     # Newest user turn seen this pass (ts_iso, text, session_id) — the drain's
     # anchor for one next-turn pack refresh at the end of the pass. Tracked
     # regardless of dedup outcome: a re-seen turn is still the current context.
-    newest_live_turn: "tuple[str, str, str] | None" = None
+    newest_live_turn: "tuple[str, str, str, str] | None" = None
 
     for fpath in sorted(deferred_dir.iterdir()):
         if not fpath.is_file():
@@ -2502,7 +2503,7 @@ def _drain_deferred_captures_locked(
                                     or ts_iso > newest_live_turn[0]
                                 )
                             ):
-                                newest_live_turn = (ts_iso, norm_text, session_id)
+                                newest_live_turn = (ts_iso, norm_text, session_id, header_cwd)
                             tag = _idem_tag(
                                 session_id,
                                 role,
